@@ -1,0 +1,24 @@
+# Local tools and test output
+.DS_Store
+node_modules/
+coverage/
+test-results/
+playwright-report/
+*.log
+.codex/
+.claude/
+.codebase-memory/
+
+# Local configuration and extension signing
+.env
+.env.*
+*.key
+*.pem
+*.crx
+*.zip
+
+# Captures and exports
+downloads/
+exports/
+*.csv
+*.tsv

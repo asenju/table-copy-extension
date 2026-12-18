@@ -1,0 +1,97 @@
+/* Shared extension styles. Font licenses are in fonts/OFL.txt. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter-var-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Playfair Display";
+  src: url("fonts/playfair-var-latin.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --paper: #FFFFFF;
+  --wash: #F8F7F7;
+  --sunk: #F1EEED;
+  --ink: #210700;
+  --text: #4D3933;
+  --muted: #7A6A66;
+  --faint: #968884;
+  --rule: #DDD6D4;
+  --rule-strong: #C7BDBA;
+  --hover: rgba(77, 57, 51, 0.05);
+
+  --accent: #294A61;
+  --accent-hover: #1C3546;
+  --on-accent: #FFFFFF;
+  --mist: #D5E3E9;
+  --on-mist: #210700;
+  --copper: #95573B;
+  --danger: #9E3B2B;
+
+  --sans: "Inter", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --serif: "Playfair Display", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --ja-sans: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+  --ja-serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --fast: 120ms;
+  --med: 180ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #171311;
+    --wash: #1E1916;
+    --sunk: #251F1C;
+    --ink: #F4EDEA;
+    --text: #D6CAC5;
+    --muted: #A39490;
+    --faint: #756864;
+    --rule: #352C28;
+    --rule-strong: #4B403B;
+    --hover: rgba(255, 240, 232, 0.05);
+
+    --accent: #A9C6D6;
+    --accent-hover: #C5D9E4;
+    --on-accent: #171311;
+    --mist: #22333D;
+    --on-mist: #F4EDEA;
+    --copper: #D3977A;
+    --danger: #E8907C;
+  }
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-text-size-adjust: 100%;
+}
+
+::selection { background: var(--mist); color: var(--on-mist); }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+:lang(ja) { font-family: var(--ja-sans); line-break: strict; }
+
+/* Quiet scrollbars that match the hairlines. */
+* { scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

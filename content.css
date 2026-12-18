@@ -1,0 +1,129 @@
+/* ─── Scope reset for extension elements ─────────────── */
+[data-tablecopy] {
+  all: initial;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+[data-tablecopy] * {
+  box-sizing: border-box;
+}
+
+/* Active mode cursor: content.js sets it on the hovered element only. Any
+   page-wide cursor rule here restyles every element when select mode starts. */
+
+/* ─── Active mode indicator badge (top-right) ────────── */
+body.tablecopy-active::after {
+  content: 'Table Select Mode';
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  background: #294A61;
+  color: #ffffff;
+  padding: 7px 12px;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  z-index: 2147483647;
+  box-shadow: 0 6px 18px rgba(33, 7, 0, 0.18);
+  pointer-events: none;
+  letter-spacing: 0;
+}
+
+/* ─── Hover highlight overlay ────────────────────────── */
+#tablecopy-highlight {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(213, 227, 233, 0.22);
+  border: 2px dashed rgba(41, 74, 97, 0.85);
+  border-radius: 0;
+  z-index: 2147483646;
+  display: none;
+  transition: left 0.08s cubic-bezier(0.25, 1, 0.5, 1), top 0.08s cubic-bezier(0.25, 1, 0.5, 1), width 0.08s cubic-bezier(0.25, 1, 0.5, 1), height 0.08s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+/* Label above overlay */
+#tablecopy-highlight::after {
+  content: attr(data-label);
+  position: absolute;
+  top: -30px;
+  left: 0;
+  padding: 4px 9px;
+  background: #294A61;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  border-radius: 0;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(33, 7, 0, 0.15);
+}
+
+/* Label flipped inside the overlay when there is no room above it */
+#tablecopy-highlight.label-inside::after {
+  top: var(--tablecopy-label-top, 4px);
+  left: 4px;
+}
+
+/* ─── Selected state: solid rule, mist tint ──────────── */
+#tablecopy-highlight.selected {
+  background: rgba(213, 227, 233, 0.38);
+  border-style: solid;
+  border-color: #294A61;
+}
+
+#tablecopy-highlight.selected::after {
+  background: #294A61;
+}
+
+/* ─── Toast notification ─────────────────────────────── */
+.tablecopy-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  padding: 10px 20px;
+  background: #210700;
+  color: #ffffff;
+  border-radius: 0;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  z-index: 2147483647;
+  opacity: 0;
+  transition: opacity 0.2s cubic-bezier(0.25, 1, 0.5, 1), transform 0.2s cubic-bezier(0.25, 1, 0.5, 1);
+  pointer-events: none;
+}
+
+.tablecopy-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ─── Dark mode ──────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  /* A lighter ink blue keeps the outline visible on dark pages. */
+  #tablecopy-highlight {
+    background: rgba(169, 198, 214, 0.12);
+    border-color: rgba(169, 198, 214, 0.9);
+  }
+  #tablecopy-highlight.selected {
+    background: rgba(169, 198, 214, 0.2);
+    border-color: #A9C6D6;
+  }
+  #tablecopy-highlight::after,
+  #tablecopy-highlight.selected::after,
+  body.tablecopy-active::after {
+    background: #A9C6D6;
+    color: #171311;
+  }
+  .tablecopy-toast {
+    background: #F4EDEA;
+    color: #171311;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+  }
+}

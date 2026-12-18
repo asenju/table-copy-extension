@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Table Copy settings</title>
+  <link rel="icon" href="icons/icon16.png">
+  <link rel="preload" href="fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/playfair-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="family.css">
+  <style>
+    body {
+      max-width: 520px;
+      margin: 0;
+      padding: 24px 24px 0;
+      font: 400 14px/1.5 var(--sans);
+      color: var(--text);
+      background: var(--paper);
+    }
+    h1 { font: 600 22px/1.1 var(--serif); letter-spacing: -0.01em; color: var(--ink); margin: 0 0 4px; }
+    .subtitle, small { display: block; color: var(--muted); font-size: 13px; }
+    h2 { font: 600 15px/1.4 var(--sans); color: var(--ink); margin: 24px 0 8px; }
+    label { display: block; padding: 11px 0; border-top: 1px solid var(--rule); cursor: pointer; }
+    label span { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; color: var(--ink); }
+    small { margin-top: 3px; }
+    label:has(input[type="checkbox"]) span { justify-content: flex-start; }
+    label:has(input[type="checkbox"]) small { margin-left: 24px; }
+    input, select, button {
+      box-sizing: border-box; height: 32px; padding: 0 8px;
+      border: 1px solid var(--rule-strong); border-radius: 0;
+      background: var(--paper); color: var(--ink); font: 500 13px/1 var(--sans);
+    }
+    input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+    input[type="number"] { width: 90px; font-variant-numeric: tabular-nums; }
+    input[type="text"] { width: 100%; margin-top: 6px; font-feature-settings: "calt" 0; }
+    button, select, input[type="checkbox"] { cursor: pointer; }
+    button:hover { background: var(--wash); }
+    footer {
+      padding: 12px 0; border-top: 1px solid var(--rule);
+      display: flex; align-items: center; gap: 14px; background: var(--paper);
+    }
+    footer button { flex: none; }
+    #status { font-size: 13px; color: var(--muted); opacity: 0; transition: opacity var(--med) var(--ease-out); }
+    #status.show { opacity: 1; }
+    #status.error { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <h1>Table Copy</h1>
+  <div class="subtitle">Settings are saved in this browser.</div>
+
+  <h2>Popup</h2>
+  <label>
+    <span><input type="checkbox" id="scroll-on-select" data-key="scrollOnSelect">Scroll the page when I select a table</span>
+    <small>Center the selected table on the page.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="searchTables">Search tables</span>
+    <small>Show a search box when the page has more than five tables.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="widePreview">Wider preview</span>
+    <small>Show an Expand button to preview more rows and columns.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="rememberColumns">Remember column picks</span>
+    <small>Reuse your column choices for matching tables on the same site.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="shortcuts">Popup keyboard shortcuts</span>
+    <small>Press 1–4 to choose TSV, CSV, JSON or Markdown. Press Enter to copy.</small>
+  </label>
+  <small>To change the page shortcut (Alt+T), open Chrome’s <button type="button" id="shortcut-settings">Keyboard shortcuts</button>.</small>
+
+  <h2>Capture</h2>
+  <label>
+    <span>Maximum Next clicks <input type="number" id="pagination-max" data-key="paginationMax" min="1" max="200" step="1"></span>
+    <small>Stop after 1 to 200 clicks, even if more pages remain.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="captureProgress">Show progress and Stop</span>
+    <small>Track pages and rows as they load. Stop keeps the rows collected so far.</small>
+  </label>
+  <label>
+    <span>Duplicate rows
+      <select data-key="duplicatePolicy">
+        <option value="current">Current behavior</option>
+        <option value="all">Keep all</option>
+        <option value="exact">Remove exact matches</option>
+      </select>
+    </span>
+    <small>By default, capture skips records it has already seen.</small>
+  </label>
+
+  <h2>Rows and headers</h2>
+  <label>
+    <span>Header row
+      <select data-key="headerMode">
+        <option value="detected">Detected</option>
+        <option value="first">First row</option>
+        <option value="none">None</option>
+        <option value="generated">Generated names</option>
+      </select>
+    </span>
+    <small>Choose which row supplies the column names.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="includeHeader">Include header row</span>
+    <small>Include column names when copying or downloading a table.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="rowRange">Limit the row range</span>
+    <small>Export only the selected data rows. The header doesn’t count.</small>
+  </label>
+  <label>
+    <span>First row <input type="number" data-key="rowStart" min="1" step="1"></span>
+    <small>Start at this row when the range is on.</small>
+  </label>
+  <label>
+    <span>Last row <input type="number" data-key="rowEnd" min="1" step="1" placeholder="Last"></span>
+    <small>Leave blank to include all remaining rows.</small>
+  </label>
+
+  <h2>Copy and download</h2>
+  <label>
+    <span>Preferred format
+      <select data-key="preferredFormat">
+        <option value="tsv">TSV</option><option value="csv">CSV</option>
+        <option value="json">JSON</option><option value="markdown">Markdown</option>
+      </select>
+    </span>
+    <small>Use this format for downloads and Enter. Copying updates your choice.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="excelCsv">Excel-compatible CSV</span>
+    <small>Add a UTF-8 byte order mark so Excel recognizes accented characters.</small>
+  </label>
+  <label>
+    <span>Excel separator <select data-key="csvDelimiter"><option value=",">Comma</option><option value=";">Semicolon</option></select></span>
+    <small>Choose the separator for Excel-compatible CSV files.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="includeLinks">Include links</span>
+    <small>Keep hyperlinks in Markdown and add URL fields to JSON.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="safeText">Spreadsheet-safe text</span>
+    <small>Add an apostrophe before potential formulas in TSV and CSV.</small>
+  </label>
+  <label>
+    <span><input type="checkbox" data-key="customFilename">Custom download names</span>
+    <small>Use the template below in place of the table name.</small>
+  </label>
+  <label>
+    <span>Filename template</span>
+    <input type="text" data-key="filenameTemplate" maxlength="120" spellcheck="false">
+    <small>Use {table}, {site} and {date}. The file extension is added automatically.</small>
+  </label>
+  <footer>
+    <button type="button" id="reset">Reset to defaults</button>
+    <span id="status" role="status"></span>
+  </footer>
+  <script src="lib/settings.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

@@ -84,11 +84,23 @@ test('formatMarkdown escapes pipes inside cells and emits links', () => {
   assert.ok(out.includes('| [Alice](https://example.com/alice) |'));
 });
 
-test('formatMarkdown escapes closing parens inside URLs', () => {
+test('formatMarkdown escapes both parentheses inside URLs', () => {
   const data = [['Page'], ['Wiki']];
   const links = [[null], ['https://example.org/wiki/Foo_(bar)']];
   const out = formatMarkdown(data, links);
-  assert.ok(out.includes('Foo_(bar\\)'));
+  assert.equal(out.split('\n')[2], '| [Wiki](https://example.org/wiki/Foo_\\(bar\\)) |');
+});
+
+test('formatMarkdown keeps brackets and URL delimiters inside a linked cell', () => {
+  const rows = [['Page', 'ID'], ['Volume [2]', '9']];
+  const links = [[], ['https://example.org/two words?q=b|c&n=%20']];
+  assert.equal(formatMarkdown(rows, links).split('\n')[2],
+    '| [Volume \\[2\\]](https://example.org/two%20words?q=b%7Cc&n=%20) | 9 |');
+});
+
+test('formatMarkdown keeps CRLF and legacy CR line breaks inside the same row', () => {
+  const out = formatMarkdown([['Address'], ['First\r\nSecond\rThird\nFourth']]);
+  assert.equal(out, '| Address |\n| --- |\n| First Second Third Fourth |');
 });
 
 test('projectColumns returns full data when columns is null', () => {

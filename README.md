@@ -1,17 +1,22 @@
 # Table Copy
 
+[![Tests](https://github.com/asenju/table-copy-extension/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/asenju/table-copy-extension/actions/workflows/tests.yml)
+
 Copy a table from a web page into a spreadsheet, a Markdown document, or a script. This Chrome extension lets you preview the rows, choose columns, and copy or download the result as TSV, CSV, JSON, or Markdown.
 
-![Table Copy showing a table preview and export options](docs/preview.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview.png">
+  <img src="docs/demo.gif" alt="Table Copy leaves out the Trip column and copies three columns from a sample train timetable as TSV.">
+</picture>
 
 ## Install in Chrome
 
-1. Clone this repository or download and unzip the source.
+1. [Download Table Copy for Chrome](https://github.com/asenju/table-copy-extension/releases/latest/download/table-copy.zip) and extract the ZIP, or clone this repository. There’s no build step.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the folder containing `manifest.json`.
 4. Open Chrome’s Extensions menu and pin **Table Copy** for quick access.
 
-There’s no build step. To update the extension, reload it on `chrome://extensions`, then reload any tabs where you were using it.
+To update the extension, reload it on `chrome://extensions`, then reload any tabs where you were using it.
 
 ## Copy your first table
 

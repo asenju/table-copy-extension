@@ -1,6 +1,6 @@
 {
   "name": "table-copy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Chrome extension that detects tables (HTML, ARIA, div, card grids) and copies them as TSV, CSV, JSON, or Markdown.",
   "scripts": {

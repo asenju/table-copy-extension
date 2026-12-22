@@ -208,7 +208,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderTableList();
       const current = tables.find(t => t.capturing) || tables[result.selectedIndex] ||
         tables.find(t => previousId != null && t.tableId === previousId) || (tables.length === 1 && tables[0]);
-      if (current) await loadPreview(current);
+      if (current) {
+        await request('outlineTable', current);
+        await loadPreview(current);
+      }
     } catch (error) {
       report(error);
     } finally {

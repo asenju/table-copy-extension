@@ -327,6 +327,13 @@ test('reopening looks again unless a table was picked on the page', async () => 
   }
 });
 
+test('the popup outlines the table it opens with, without counting it as picked or scrolling to it', async () => {
+  const outlined = async (overrides, count) => (await setup(overrides, count, { scrollOnSelect: true })).requests
+    .filter(r => ['outlineTable', 'selectTable'].includes(r.action)).map(r => [r.action, r.tableId, r.scroll]);
+  assert.deepEqual(await outlined({}, 1), [['outlineTable', 't0', undefined]]);
+  assert.deepEqual(await outlined({}, 2), []);
+});
+
 test('a page Chrome protects gets plain words and no dead buttons', async () => {
   const missing = () => { throw Error('Could not establish connection. Receiving end does not exist.'); };
   const web = await setup({ getStatus: missing }, 2, {}, { inject: 'Cannot access a chrome:// URL' });

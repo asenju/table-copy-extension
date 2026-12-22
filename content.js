@@ -40,6 +40,7 @@
   let detectedTables = [];
   let selectedTable = null;
   let selectedTableIndex = null;
+  let outlinedTable = null; // The table the open popup chose by itself.
   let hoveredElement = null;
   let overlayEl = null;
   let lastContextElement = null;
@@ -2328,6 +2329,7 @@
   }
 
   function hideOverlay() {
+    outlinedTable = null;
     if (overlayEl) overlayEl.style.display = 'none';
   }
 
@@ -2579,6 +2581,7 @@
     pendingCopy = copy;
     if (isPicking) return;
     isPicking = true;
+    outlinedTable = null;
     document.body.classList.add('tablecopy-active');
     document.addEventListener('mouseover', handleMouseOver, true);
     document.addEventListener('mousemove', handleMouseMoveThrottled, true);
@@ -3004,7 +3007,7 @@
           if (pending && eligible()) collect();
           if (changed) {
             changed = false;
-            if (selectedTable === entry) showSelectedOverlay(entry.element, entry.meta.rows + ' rows × ' + entry.meta.cols + ' cols');
+            if (selectedTable === entry || outlinedTable === entry) showSelectedOverlay(entry.element, entry.meta.rows + ' rows × ' + entry.meta.cols + ' cols');
             notify(entry,'accumulatedRows',{totalRows:entry.meta.rows,warning:entry.warning,
               rowGap:entry.warning === MISSING_WARNING});
           }
@@ -3539,10 +3542,15 @@
     const pass = generation;
     const ids = {tableId:entry.tableId,generation};
     switch (action) {
-      case 'selectTable': {
+      case 'selectTable':
+      case 'outlineTable': {
         assertCurrent(entry,pass);
-        selectedTable = entry;
-        selectedTableIndex = request.index;
+        // Reopening the popup looks for tables again unless someone picked one, so an outline alone isn't a pick.
+        outlinedTable = action === 'outlineTable' ? entry : null;
+        if (!outlinedTable) {
+          selectedTable = entry;
+          selectedTableIndex = request.index;
+        }
         countRows(entry);
         if (entry.element.isConnected && !entry.frozen) {
           if (request.scroll === true) entry.element.scrollIntoView({behavior:'smooth',block:'center'});

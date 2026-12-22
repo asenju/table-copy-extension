@@ -1131,6 +1131,21 @@ test('finding tables leaves page clicks alone, and picking takes exactly one', a
   assert.equal(f.click(f.tables[0]),false);
 });
 
+test('outlining a table for the popup does not pick it, and ends with the popup', async () => {
+  const f = fixture();
+  const {tables} = await f.send('getDetectedTables');
+  assert.equal((await f.send('outlineTable',tables[0])).tableId,tables[0].tableId);
+  const outline = f.context.document.body.children.at(-1);
+  assert.equal(outline.id,'tablecopy-highlight');
+  assert.equal(outline.style.display,'block');
+  assert.equal((await f.send('getStatus')).hasSelection,false);
+
+  let close;
+  f.connect({onDisconnect:{addListener: fn => { close = fn; }}});
+  close();
+  assert.equal(outline.style.display,'none');
+});
+
 test('the first right-click copies the only table, the one under the selection, or the one clicked next', async () => {
   const copied = [];
   const setup = () => {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Table Copy",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Select and copy tables from any web page as TSV, CSV, JSON, or Markdown",
   "permissions": [
     "activeTab",

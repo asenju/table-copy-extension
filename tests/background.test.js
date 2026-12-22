@@ -76,7 +76,8 @@ test('Alt+T reuses the live receiver after a worker restart and reads settings o
     await listeners.command(toggle);
     assert.equal(calls.injected.length, 0);
     assert.deepEqual(calls.messages.map(item => item.action), ['getStatus', active ? 'deactivate' : 'activate']);
-    if (!active) assert.deepEqual({ ...calls.messages.at(-1).options }, { duplicatePolicy: 'all' });
+    if (!active) assert.deepEqual({ ...calls.messages.at(-1).options },
+      { duplicatePolicy: 'all', includeHiddenRows: false });
     assert.equal(calls.badges.at(-1).text, active ? '' : 'ON');
   }
 });
@@ -95,7 +96,8 @@ test('cold context command checks injection, forwards only export preferences an
   assert.ok(copy.requestId);
   assert.deepEqual({ ...copy.options }, {
     excelCsv: true, csvDelimiter: ';', rowRange: true, rowStart: 2, rowEnd: 7,
-    includeHeader: false, includeLinks: false, safeText: true, headerMode: 'generated', duplicatePolicy: 'exact'
+    includeHeader: false, includeLinks: false, safeText: true, headerMode: 'generated', duplicatePolicy: 'exact',
+    includeHiddenRows: false
   });
 });
 

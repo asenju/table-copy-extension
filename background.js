@@ -4,6 +4,7 @@ importScripts('lib/settings.js');
 // awakened by a shortcut or menu click always checks the current receiver.
 const EXPORT_KEYS = [
   'includeHeader', 'headerMode', 'duplicatePolicy', 'rowRange', 'rowStart', 'rowEnd',
+  'includeHiddenRows',
   'excelCsv', 'csvDelimiter', 'includeLinks', 'safeText'
 ];
 
@@ -76,7 +77,7 @@ chrome.commands.onCommand.addListener(async command => {
     if (tabId == null) return;
     const { active } = await ensureInjected(tabId);
     if (active) await send(tabId, 'deactivate');
-    else await send(tabId, 'activate', { options: await readOptions(['duplicatePolicy']) });
+    else await send(tabId, 'activate', { options: await readOptions(['duplicatePolicy', 'includeHiddenRows']) });
     await updateBadge(tabId, !active);
   } catch (error) {
     await reportFailure(tabId, error);

@@ -133,7 +133,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (keys.includes('rememberColumns')) columnPicks.clear();
     if (keys.includes('captureProgress')) renderCapture();
     if (keys.some(k => ['rememberColumns', 'includeHeader', 'headerMode', 'widePreview',
-      'duplicatePolicy', 'rowRange', 'rowStart', 'rowEnd'].includes(k))) {
+      'duplicatePolicy', 'rowRange', 'rowStart', 'rowEnd', 'includeHiddenRows'].includes(k))) {
       loadPreview(selected);
     }
   }
@@ -331,6 +331,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (start !== epoch) return;
       preview = result;
+      // The page may have filtered its rows since detection.
+      if (result.meta.rows != null && result.meta.rows !== table.rows) {
+        table.rows = result.meta.rows;
+        renderTableList();
+      }
       renderColumns();
       renderPreview();
       show('export-section', true);
@@ -557,7 +562,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     row.addEventListener('animationend', () => row.classList.remove('copy-pulse'), { once: true });
   }
 
-  function download(text, format, table) {
+  function download(text, format, table, note) {
     const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : 'text/plain';
     const url = URL.createObjectURL(new Blob([text], { type: mime + ';charset=utf-8' }));
     const link = document.createElement('a');
@@ -566,7 +571,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       link.download = filename(table.label, site, format, settings);
       document.body.appendChild(link);
       link.click();
-      showToast('Download started');
+      showToast('Download started' + note);
     } finally {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 0);
@@ -584,10 +589,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const result = await request('getFormattedData', table, { format, columns, options: settings });
       if (epoch !== start) return;
       if (!result.success || typeof result.text !== 'string') throw Error('Export failed. Refresh detection.');
-      if (save) return download(result.text, format, table);
+      const hidden = result.hiddenRows;
+      const note = hidden ? '. ' + hidden + ' hidden row' + (hidden === 1 ? '' : 's') + ' left out' : '';
+      if (save) return download(result.text, format, table, note);
       await navigator.clipboard.writeText(result.text);
       if (epoch !== start) return;
-      showToast('Copied as ' + format.toUpperCase());
+      showToast('Copied as ' + format.toUpperCase() + note);
       confirmCopy(formatButtons.find(btn => btn.dataset.format === format));
       if (settings.preferredFormat !== format) await saveSetting({ preferredFormat: format });
     } catch (error) {

@@ -47,6 +47,7 @@
   let operation = null;
   let warning = '';
   let duplicatePolicy = 'current';
+  let includeHiddenRows = false;
   let sequence = 0;
   let cachedEntry = null;
   const documentId = crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -271,11 +272,16 @@
         claimed.add(entry.element);
         tables.push(entry);
       }
+      const htmlTables = [];
       for (const table of querySelectorAllDeep('table')) {
-        if (!isVisible(table) || table.closest('[data-tablecopy]') || table.parentElement?.closest('table')) continue;
-        add(await htmlCandidate(table, pause));
+        if (!isVisible(table) || table.closest('[data-tablecopy]')) continue;
+        // Tables nested in navigation boxes are link lists, not data.
+        if (table.parentElement?.closest('table') && table.closest('nav,[role="navigation"]')) continue;
+        const entry = await htmlCandidate(table, pause);
+        if (entry) htmlTables.push(entry);
         const wait = pause(); if (wait) await wait;
       }
+      dropLayoutTables(htmlTables).forEach(add);
       for (const grid of querySelectorAllDeep('[role="table"], [role="grid"], [role="treegrid"]')) {
         if (grid.tagName === 'TABLE' || !isVisible(grid) || grid.closest('[data-tablecopy]')) continue;
         add(await ariaCandidate(grid, pause));
@@ -302,6 +308,98 @@
     }
   }
 
+  // A table holding other data tables is only a layout wrapper when it says so,
+  // or when it has no header of its own and most of its text is inside them.
+  function dropLayoutTables(entries) {
+    const byElement = new Map(entries.map(entry => [entry.element, entry]));
+    const nested = new Map();
+    for (const {element} of entries) {
+      for (let p = element.parentElement?.closest('table'); p; p = p.parentElement?.closest('table')) {
+        const outer = byElement.get(p);
+        if (!outer) continue;
+        if (!nested.has(outer)) nested.set(outer, []);
+        nested.get(outer).push(element);
+      }
+    }
+    const length = el => (el.textContent || '').replace(/\s+/g, '').length;
+    return entries.filter(entry => {
+      const inner = nested.get(entry);
+      if (!inner) return true;
+      const table = entry.element;
+      if (/^(presentation|none)$/.test(table.getAttribute('role') || '')) return false;
+      if (table.caption || Array.from(table.rows).reduce((n, row) =>
+        n + Array.from(row.cells).filter(cell => cell.tagName === 'TH').length, 0) >= 2) return true;
+      const held = inner.filter(el => !inner.some(other => other !== el && other.contains(el)))
+        .reduce((n, el) => n + length(el), 0);
+      return !held || held * 2 <= length(table);
+    });
+  }
+
+  // The first match is the outermost. Prefer a data table nested inside it.
+  function findTableAt(target, entries = detectedTables) {
+    let match;
+    for (const entry of entries) {
+      if (!isInsideDetectedTable(target, entry.element)) continue;
+      if (!match || (entry.type === 'html-table' && match.type === 'html-table' &&
+          match.element.contains(entry.element))) match = entry;
+    }
+    return match;
+  }
+
+  // Judged from computed style, never geometry: rows that are scrolled away or
+  // off screen are still part of the table.
+  // Rows share their groups, so one pass passes `groups` to style each once.
+  function isRowHidden(row, table, groups = new Map()) {
+    const {display, visibility} = getComputedStyle(row);
+    // A table that is hidden as a whole (an inactive tab) keeps its rows.
+    if ((visibility === 'hidden' || visibility === 'collapse') &&
+        getComputedStyle(table).visibility === 'visible') return true;
+    if (display === 'none') return true;
+    const group = row.parentElement || row.getRootNode?.().host;
+    if (!group || group === table) return false;
+    if (!groups.has(group)) groups.set(group, isRowHidden(group, table, groups));
+    return groups.get(group);
+  }
+
+  // Which source rows are left out, for counts, exports and captured pages.
+  // Responsive pages often hide the header row and label cells another way, so
+  // it stays as the source of column names unless a visible header follows it.
+  function leftOutRows(rows, table, hasHeader, hasCells = () => true) {
+    const groups = new Map();
+    const out = rows.map(row => isRowHidden(row, table, groups) && hasCells(row));
+    const head = hasHeader ? rows.findIndex(hasCells) : -1;
+    if (!out[head]) return out;
+    const next = rows.find((row,i) => i > head && !out[i] && hasCells(row));
+    const isHeader = next && (next.parentElement?.tagName === 'THEAD' ||
+      (next.querySelector('th,[role="columnheader"]') && !next.querySelector('td,[role="cell"],[role="gridcell"]')));
+    if (!isHeader) out[head] = false;
+    return out;
+  }
+
+  // Refresh the row count of a static table and return how many rows it leaves out.
+  function countRows(entry) {
+    if (entry.size == null || entry.acc) return 0;
+    const {element} = entry;
+    const html = entry.type === 'html-table';
+    const rows = Array.from(html ? element.rows : ariaRows(element));
+    const hidden = includeHiddenRows ? 0 : leftOutRows(rows, element, entry.meta.hasHeader,
+      html ? undefined : row => querySelectorAllDeep(ARIA_CELLS, row).length > 0).filter(Boolean).length;
+    entry.meta.rows = (html ? rows.length : entry.size) - hidden;
+    return hidden;
+  }
+
+  // Filtering happens after extraction, so merged cells are already in place
+  // and cached rows follow the page's current filter.
+  function withoutHiddenRows(entry, matrix) {
+    const table = {...matrix, hasHeader:entry.meta.hasHeader, hiddenRows:0};
+    if (includeHiddenRows || !matrix.elements) return table;
+    const out = leftOutRows(matrix.elements, entry.element, table.hasHeader);
+    table.hiddenRows = out.filter(Boolean).length;
+    if (!table.hiddenRows) return table;
+    for (const key of ['data','links','ids','elements']) table[key] = matrix[key].filter((_,i) => !out[i]);
+    return table;
+  }
+
   // Detection reads dimensions only. Cell extraction can start after this pass.
   async function htmlCandidate(table, pause) {
     const rows = table.rows;
@@ -316,7 +414,7 @@
       if (!(i % 256)) { const wait = pause(); if (wait) await wait; }
     }
     if (cols < 2) return null;
-    return {element:table, type:'html-table', spans,
+    return {element:table, type:'html-table', spans, size:rows.length,
       meta:{rows:rows.length, cols, hasHeader:hasTableHeader(table), label:getTableLabel(table)}};
   }
 
@@ -345,7 +443,7 @@
     }
     if (cols < 2 || count < 2) return null;
     const hasHeader = first.some(c => c.getAttribute('role') === 'columnheader');
-    const entry = {element:grid, type:'aria-table', meta:{rows:count,cols,hasHeader,label}};
+    const entry = {element:grid, type:'aria-table', size:count, meta:{rows:count,cols,hasHeader,label}};
     if (Number(grid.getAttribute('aria-rowcount')) > rows.length &&
         rows.some(row => row.getAttribute('aria-rowindex') != null)) {
       entry._cardGridMeta = {container:grid,extractor:'indexed-aria',rowSelector:'[role="row"]'};
@@ -1922,7 +2020,9 @@
       return;
     }
     // Rich content (including nested tables) needs rendered separators.
-    const text = (cell.innerText ?? cell.textContent ?? '').trim();
+    let text = (cell.innerText ?? cell.textContent ?? '').trim();
+    // innerText is empty for visibility:hidden cells, which may still be included.
+    if (!text && getComputedStyle(cell).visibility === 'hidden') text = (cell.textContent || '').trim();
     const images = text ? null : cell.querySelectorAll('img');
     row[index] = images?.length === 1 ? images[0].alt || images[0].title || '' : text.replace(/\s+/g, ' ');
     links[index] = getElementLink(cell, text);
@@ -1974,10 +2074,11 @@
     const data = prefix?.data.slice(0,limit) || [];
     const links = prefix?.links.slice(0,limit) || [];
     const ids = prefix?.ids.slice(0,limit) || [];
+    const elements = prefix?.elements.slice(0,limit) || [];
     // Publish only complete rows to an intervening bounded preview. Page
     // captures use a separate read and must never share this buffer.
     if (check && html && !entry.spans && limit === Infinity) {
-      entry.prefix = {data,links,ids,base:document.baseURI};
+      entry.prefix = {data,links,ids,elements,base:document.baseURI};
     }
     let width = meta.cols;
     const length = rows.length;
@@ -2019,12 +2120,13 @@
       data.push(row);
       links.push(urls);
       ids.push(recordId(el));
+      elements.push(el);
     }
     for (let i = 0; i < data.length; i++) {
       if (!(i % 256)) { const wait = pause(); if (wait) await wait; }
       while (data[i].length < width) { data[i].push(''); links[i].push(null); }
     }
-    return {data, links, ids};
+    return {data, links, ids, elements};
   }
 
   function invalidateSnapshot(entry) {
@@ -2054,7 +2156,7 @@
     if (entry.observer?.takeRecords().length) invalidateSnapshot(entry);
     if (entry.snapshot && entry.base === document.baseURI) return entry.snapshot;
     // A bounded preview should never have to wait for the entire table.
-    if (limit < entry.meta.rows) return readStatic(entry,limit);
+    if (limit < (entry.size ?? entry.meta.rows)) return readStatic(entry,limit);
     if (entry.extraction) return entry.extraction;
     const work = readStatic(entry,Infinity);
     entry.extraction = work;
@@ -2086,6 +2188,7 @@
         throw new Error('Table structure changed. Refresh detection.');
       } else {
         entry.meta = fresh.meta;
+        entry.size = fresh.size;
         entry.spans = fresh.spans;
       }
       entry.dirty = false;
@@ -2103,10 +2206,11 @@
       if (entry.heading && heading !== entry.heading) throw stale();
       entry.heading = heading;
     }
-    if (limit >= entry.meta.rows || limit === Infinity) {
+    if (limit >= (entry.size ?? entry.meta.rows) || limit === Infinity) {
       if (cachedEntry && cachedEntry !== entry) cachedEntry.snapshot = null;
       cachedEntry = entry;
-      entry.meta.rows = fresh.data.length;
+      if (entry.size == null) entry.meta.rows = fresh.data.length;
+      else { entry.size = fresh.data.length; countRows(entry); }
       entry.base = document.baseURI;
       entry.snapshot = fresh;
       entry.prefix = null;
@@ -2305,11 +2409,12 @@
     // Find which detected table contains the cursor.
     // Must account for shadow DOM: the target might be inside a shadow root
     // of a custom element that's a child of the detected container.
-    const match = detectedTables.find(t => isInsideDetectedTable(target, t.element));
+    const match = findTableAt(target);
 
     if (match) {
       if (match.element !== hoveredElement) {
         hoveredElement = match.element;
+        countRows(match);
         const label = match.meta.rows + ' rows \u00d7 ' + match.meta.cols + ' cols';
         if (selectedTable && selectedTable.element === match.element) {
           showSelectedOverlay(match.element, '\u2713 ' + label);
@@ -2334,14 +2439,14 @@
     const target = e.target;
     if (target.closest && target.closest('[' + DATA_ATTR + ']')) return;
 
-    const matchIdx = detectedTables.findIndex(t => isInsideDetectedTable(target, t.element));
+    const match = findTableAt(target);
 
-    if (matchIdx !== -1) {
+    if (match) {
       e.preventDefault();
       e.stopPropagation();
-      const match = detectedTables[matchIdx];
       selectedTable = match;
-      selectedTableIndex = matchIdx;
+      selectedTableIndex = detectedTables.indexOf(match);
+      countRows(match);
       const label = '\u2713 ' + match.meta.rows + ' rows \u00d7 ' + match.meta.cols + ' cols';
       showSelectedOverlay(match.element, label);
       showToast('Table selected \u2014 ' + match.meta.rows + ' rows \u00d7 ' + match.meta.cols + ' cols');
@@ -2399,6 +2504,7 @@
         entry.lastPage = old.lastPage;
         entry.windowPage = old.windowPage;
         entry.warning = old.warning;
+        entry.leftOut = old.leftOut;
         entry.meta.rows = old.acc.data.length;
       }
       if (entry._cardGridMeta) {
@@ -2730,6 +2836,10 @@
       const header = cells.some(c => c.getAttribute('role') === 'columnheader');
       if (header && data.length) continue;
       const value = card.getAttribute(aria ? 'aria-rowindex' : 'data-index');
+      if (aria && !header && !includeHiddenRows && isRowHidden(card,meta.container)) {
+        (entry.leftOut ||= new Set()).add(JSON.stringify(cells.map(getCellText)));
+        continue;
+      }
       data.push(cells.map(getCellText));
       links.push(cells.map(getElementLink));
       ids.push(recordId(card) || value);
@@ -3101,7 +3211,14 @@
 
   async function readPage(entry) {
     const meta = entry._cardGridMeta;
-    if (!meta) return extractStatic(entry);
+    if (!meta) {
+      const matrix = await extractStatic(entry);
+      if (includeHiddenRows) return matrix;
+      const hidden = leftOutRows(matrix.elements, entry.element, entry.meta.hasHeader);
+      matrix.data.forEach((row,i) => { if (hidden[i]) entry.leftOut?.add(JSON.stringify(row)); });
+      const keep = (_,i) => !hidden[i];
+      return {data:matrix.data.filter(keep),links:matrix.links.filter(keep),ids:matrix.ids.filter(keep)};
+    }
     return cardBatch(entry,currentCards(entry));
   }
 
@@ -3126,6 +3243,7 @@
     if (entry.frozen || entry.type === 'div-table') throw Error('Pagination is unavailable for this table.');
     const job = {entry,controller:new AbortController(),route:paginationRoute(routeKey()),pages:[]};
     operation = job;
+    entry.leftOut ||= new Set();
     job.done = capturePages(job,request).catch(error =>
       progress(job, job.controller.signal.aborted ? 'stopped' : 'failed', error.message)
     ).finally(() => {
@@ -3228,6 +3346,7 @@
   }
 
   function describe(entry, index) {
+    countRows(entry);
     return {index,tableId:entry.tableId,generation,type:entry.type,...entry.meta,
       isAccumulating:!!entry._cardGridMeta, capturing:operation?.entry === entry,
       capture:entry.capture, warning:entry.warning, missingRows:entry.missingRows, rowGap:entry.warning === MISSING_WARNING};
@@ -3236,12 +3355,13 @@
   async function preview(entry,request) {
     const options = request.options || {};
     const limit = Math.min(20, Math.max(1, Math.trunc(request.limit) || 5));
-    const all = options.duplicatePolicy === 'exact' || options.rowRange;
+    // Hidden rows can fill the first few, so read everything when there are any.
+    const all = options.duplicatePolicy === 'exact' || options.rowRange || countRows(entry) > 0;
     const matrix = await readEntry(entry, all ? Infinity : limit+2);
-    const table = {...matrix,hasHeader:entry.meta.hasHeader,generatedHeader:generatedHeader(entry)};
+    const table = {...withoutHiddenRows(entry,matrix),generatedHeader:generatedHeader(entry)};
     const result = await previewTableAsync(table, options, limit);
-    if (!all) result.totalRows += Math.max(0,entry.meta.rows-matrix.data.length);
-    const sourceHeaders = entry.meta.hasHeader ? matrix.data[0] : [];
+    if (!all) result.totalRows += Math.max(0,entry.meta.rows-table.data.length);
+    const sourceHeaders = table.hasHeader ? table.data[0] : [];
     const headers = (await previewTableAsync(table, {...options,duplicatePolicy:'current',includeHeader:true,
       rowRange:false},1));
     return {...result,headers:headers.hasHeader ? headers.data[0] : [],sourceHeaders,meta:entry.meta};
@@ -3252,11 +3372,19 @@
     const matrix = await readEntry(entry);
     if (request.columns?.some(c=>!Number.isInteger(c) || c < 0 || c >= entry.meta.cols)) throw stale();
     const revision = entry.revision;
-    const text = await formatTable({...matrix,hasHeader:entry.meta.hasHeader,generatedHeader:generatedHeader(entry)},
+    const table = withoutHiddenRows(entry,matrix);
+    const text = await formatTable({...table,generatedHeader:generatedHeader(entry)},
       request.columns,request.format || 'tsv',request.options || {});
     if (!entry.acc) checkRevision(entry,revision);
     assertCurrent(entry,pass);
-    return text;
+    // Captured tables were filtered page by page. A row hidden on one page but
+    // captured on another was not left out.
+    let hiddenRows = table.hiddenRows;
+    if (entry.acc && !includeHiddenRows && entry.leftOut?.size) {
+      const captured = new Set(matrix.data.map(row => JSON.stringify(row)));
+      hiddenRows = [...entry.leftOut].filter(key => !captured.has(key)).length;
+    }
+    return {text,hiddenRows};
   }
 
   async function copyHere(request) {
@@ -3266,11 +3394,11 @@
       throw Error('Right-click a table cell again to copy it.');
     }
     if (!isActive || !detectedTables.length || detectedUrl !== routeKey()) await redetect();
-    const find = () => detectedTables.find(t => !t.frozen && isInsideDetectedTable(target.node,t.element));
+    const find = () => findTableAt(target.node, detectedTables.filter(t => !t.frozen));
     let entry = find();
     if (!entry) { await redetect(); entry = find(); }
     if (!entry || !target.node.isConnected) throw Error('No table found here. Right-click a table cell.');
-    const text = await formatted(entry,request);
+    const {text,hiddenRows} = await formatted(entry,request);
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -3287,7 +3415,8 @@
         throw Error('Clipboard blocked. Open Table Copy and try again.');
       } finally { el.remove(); }
     }
-    showToast('Copied as ' + (request.format || 'tsv').toUpperCase());
+    showToast('Copied as ' + (request.format || 'tsv').toUpperCase() + (hiddenRows ?
+      '. ' + hiddenRows + ' hidden row' + (hiddenRows === 1 ? '' : 's') + ' left out' : ''));
     return {};
   }
 
@@ -3303,6 +3432,7 @@
     if (request.options?.duplicatePolicy && request.options.duplicatePolicy !== duplicatePolicy) {
       changePolicy(request.options.duplicatePolicy);
     }
+    if (request.options?.includeHiddenRows !== undefined) includeHiddenRows = request.options.includeHiddenRows;
     if (action === 'deactivate') { await deactivate(); return {}; }
     if (action === 'getStatus') {
       const valid = detectedUrl === routeKey();
@@ -3341,6 +3471,7 @@
         assertCurrent(entry,pass);
         selectedTable = entry;
         selectedTableIndex = request.index;
+        countRows(entry);
         if (entry.element.isConnected && !entry.frozen) {
           if (request.scroll === true) entry.element.scrollIntoView({behavior:'smooth',block:'center'});
           showSelectedOverlay(entry.element,'✓ ' + entry.meta.rows + ' rows × ' + entry.meta.cols + ' cols');
@@ -3350,7 +3481,8 @@
       case 'getTableData': {
         const matrix = await readEntry(entry);
         assertCurrent(entry,pass);
-        return {...ids,data:matrix.data,meta:entry.meta};
+        countRows(entry);
+        return {...ids,data:withoutHiddenRows(entry,matrix).data,meta:entry.meta};
       }
       case 'getPreview': {
         const result = await preview(entry,request);
@@ -3358,7 +3490,7 @@
         return {...ids,...result};
       }
       case 'getFormattedData':
-        return {...ids,text:await formatted(entry,request),format:request.format};
+        return {...ids,...await formatted(entry,request),format:request.format};
       case 'checkPagination': {
         const next = !entry.frozen && findPaginationNext(entry);
         return {...ids,available:!!next,supported:entry.type !== 'div-table',
@@ -3398,6 +3530,7 @@
   });
   chrome.storage?.onChanged?.addListener((changes, area) => {
     if (area === 'local' && changes.duplicatePolicy) changePolicy(changes.duplicatePolicy.newValue);
+    if (area === 'local' && changes.includeHiddenRows) includeHiddenRows = !!changes.includeHiddenRows.newValue;
   });
   document.addEventListener('contextmenu',rememberContext,true);
   window.__tableCopyInjected = 2;

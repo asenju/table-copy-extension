@@ -13,7 +13,7 @@ test('settings apply feature defaults and preserve all three existing keys', () 
     rememberColumns: false, searchTables: true, includeHeader: true,
     excelCsv: false, csvDelimiter: ',', shortcuts: true, captureProgress: true,
     headerMode: 'detected', duplicatePolicy: 'current', rowRange: false,
-    rowStart: 1, rowEnd: 0, includeLinks: true, safeText: false, widePreview: true,
+    rowStart: 1, rowEnd: 0, includeHiddenRows: false, includeLinks: true, safeText: false, widePreview: true,
     customFilename: false, filenameTemplate: '{table}-{site}-{date}'
   });
   const old = { preferredFormat: 'json', scrollOnSelect: true, paginationMax: 32 };

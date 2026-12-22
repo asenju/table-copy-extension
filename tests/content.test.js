@@ -101,6 +101,7 @@ function fixture({partial = false, route = 'https://example.com/orders'} = {}) {
     listeners[0]({action,...args}, {}, resolve);
   });
   page.rightClick = () => handlers.contextmenu({target:page.tables[0]});
+  page.click = target => handlers.click({target,preventDefault(){},stopPropagation(){}});
   return Object.assign(page,{events,context,section,element});
 }
 
@@ -265,7 +266,7 @@ test('headerless HTML keeps the first row and restricts nested tables to the con
   outer.rows[0].querySelectorAll = s => s==='th' ? [] : [...outer.rows[0].cells,...inner.rows[0].cells];
   f.tables = [outer,inner];
   const {tables} = await f.send('getDetectedTables');
-  assert.equal(tables.length,1);
+  assert.equal(tables.length,2);
   assert.equal(tables[0].cols,2);
   const json = await f.send('getFormattedData',{index:0,format:'json'});
   assert.deepEqual(JSON.parse(json.text),[{col_0:'A',col_1:'one two'},{col_0:'B',col_1:'three'}]);
@@ -880,4 +881,226 @@ test('keep-all preserves more than one batch of identical cards without multiply
   assert.equal(first.tables[0].rows,151);
   const refresh=await f.send('getDetectedTables',{refresh:true,options});
   assert.equal(refresh.tables[0].rows,151);
+});
+
+// Computed style comes from each fixture element's `css`, as a page's own rules would.
+function styled() {
+  const f = fixture();
+  f.context.getComputedStyle = el => ({opacity:1,display:'block',visibility:'visible',...el.css});
+  return f;
+}
+const names = ['Keep 1','Gone display','Keep 2','Gone collapse','Gone group','Keep 3'];
+function filtered(f) {
+  const table = f.table('a',[['Name','Qty'],...names.map((name,i)=>[name,String(i)])]);
+  table.rows[2].css = {display:'none'};
+  table.rows[4].css = {visibility:'collapse'};
+  table.rows[5].parentElement = Object.assign(f.element('tbody'),{css:{display:'none'},parentElement:table});
+  f.tables = [table];
+  return table;
+}
+
+test('hidden rows are left out of every format, preview and count unless included', async () => {
+  const f = styled();
+  filtered(f);
+  const {tables} = await f.send('getDetectedTables');
+  assert.equal(tables[0].rows,4);
+  for (const format of ['tsv','csv','json','markdown']) {
+    const result = await f.send('getFormattedData',{index:0,format});
+    assert.doesNotMatch(result.text,/Gone/);
+    assert.match(result.text,/Keep 3/);
+    assert.equal(result.hiddenRows,3);
+  }
+  const preview = await f.send('getPreview',{index:0,limit:2});
+  assert.equal(preview.totalRows,4);
+  assert.deepEqual([...preview.data.map(row=>row[0])],['Name','Keep 1']);
+  const all = await f.send('getFormattedData',{index:0,options:{includeHiddenRows:true}});
+  assert.equal(all.text.split('\n').length,7);
+  assert.equal(all.hiddenRows,0);
+  assert.equal((await f.send('getDetectedTables')).tables[0].rows,7);
+});
+
+test('a page filter applied after a table was read is respected', async () => {
+  const f = styled();
+  f.tables = [f.table('a',[['Name','Qty'],['A','1'],['B','2']])];
+  await f.send('activate');
+  assert.equal((await f.send('getFormattedData',{index:0})).hiddenRows,0);
+  f.tables[0].rows[1].css = {display:'none'};
+  const result = await f.send('getFormattedData',{index:0});
+  assert.equal(result.text,'Name\tQty\nB\t2');
+  assert.equal(result.hiddenRows,1);
+});
+
+test('a rowspan crossing a hidden row still lines up', async () => {
+  const f = styled();
+  const table = f.table('a',[['Team','Name'],['Red','Ann'],['Bo'],['Cy']]);
+  table.rows[1].cells[0].rowSpan = 3;
+  table.rows[1].css = {display:'none'};
+  table.querySelector = s => s.includes('colspan') ? {} : s === 'thead' ? {} : null;
+  f.tables = [table];
+  await f.send('activate');
+  assert.equal((await f.send('getFormattedData',{index:0})).text,'Team\tName\nRed\tBo\nRed\tCy');
+});
+
+test('context copy says how many hidden rows were left out', async () => {
+  const f = styled();
+  filtered(f);
+  f.context.document.execCommand = () => true;
+  f.rightClick();
+  assert.equal((await f.send('copyTableHere')).success,true);
+  assert.equal(f.context.document.body.children.at(-1).textContent,'Copied as TSV. 3 hidden rows left out');
+});
+
+// Put each inner table in a cell of the outer one.
+function nest(f, outer, ...inner) {
+  const text = table => table.rows.flatMap(row => row.cells.map(cell => cell.textContent)).join('');
+  for (const table of inner) {
+    table.parentElement = {closest: () => outer};
+  }
+  outer.contains = node => node === outer || inner.some(table => table.contains(node));
+  outer.textContent = text(outer) + inner.map(table => table.textContent ?? text(table)).join('');
+  for (const table of inner) table.textContent ??= text(table);
+  return outer;
+}
+const data = (f,id) => f.table(id,[['Product','Units'],['Widget','1200'],['Gadget','3400']]);
+const ids = async f => Array.from((await f.send('getDetectedTables',{refresh:true})).tables, t => t.label);
+
+test('layout wrappers give way to the data table inside, through two levels', async () => {
+  const f = fixture();
+  const inner = data(f,'data');
+  const middle = nest(f,f.table('middle',[['Menu',''],['Help','']],false),inner);
+  const outer = nest(f,f.table('outer',[['Home',''],['','']],false),middle);
+  inner.parentElement = {closest: () => middle};
+  outer.contains = node => [outer,middle,inner].includes(node);
+  f.tables = [outer,middle,inner];
+  assert.deepEqual(await ids(f),['#data']);
+});
+
+test('a data table holding a small table is still offered, and a click inside picks the small one', async () => {
+  const f = fixture();
+  const small = f.table('small',[['a','b'],['1','2']],false);
+  const outer = nest(f,f.table('outer',[['Region','Manager','Detail'],['North region','Alex Example',''],
+    ['South region','Sam Sample','']]),small);
+  f.tables = [outer,small];
+  await f.send('activate');
+  assert.deepEqual(await ids(f),['#outer','#small']);
+  f.click(small);
+  assert.equal(f.events.at(-1).tableIndex,1);
+  f.click(outer);
+  assert.equal(f.events.at(-1).tableIndex,0);
+  f.context.document.execCommand = () => true;
+  f.rightClick();
+  assert.equal((await f.send('copyTableHere')).success,true);
+});
+
+test('presentation role drops a wrapper and header cells keep a text-light data table', async () => {
+  const f = fixture();
+  const inner = data(f,'data');
+  const outer = nest(f,f.table('outer',[['Long introduction '.repeat(20),''],['','']],false),inner);
+  f.tables = [outer,inner];
+  assert.deepEqual(await ids(f),['#outer','#data']);
+  outer.getAttribute = name => name === 'role' ? 'presentation' : name === 'id' ? 'outer' : null;
+  assert.deepEqual(await ids(f),['#data']);
+  const report = data(f,'big');
+  const headed = nest(f,f.table('headed',[['A','B'],['1','']]),report);
+  headed.rows[0].cells.forEach(cell => { cell.tagName = 'TH'; });
+  f.tables = [headed,report];
+  assert.deepEqual(await ids(f),['#headed','#big']);
+});
+
+test('captured pages leave out hidden rows', async () => {
+  const f = styled();
+  f.advance = next => { f.replace([['Name','City'],['C','Denver'],['D','Austin']]);
+    f.tables[0].rows[2].css = {display:'none'}; next.disabled = true; };
+  f.tables = [f.table('a',[['Name','City'],['A','Boston'],['B','Paris']])];
+  f.tables[0].rows[2].css = {display:'none'};
+  await f.send('activate');
+  await f.send('capturePagination',{index:0});
+  const result = await f.send('getFormattedData',{index:0});
+  assert.equal(result.text,'Name\tCity\nA\tBoston\nC\tDenver');
+  assert.equal(result.hiddenRows,2);
+});
+
+const json = async (f,options) => {
+  const result = await f.send('getFormattedData',{index:0,format:'json',options});
+  return [JSON.parse(result.text),result.hiddenRows];
+};
+const scores = [{Name:'Ada',Score:'12'},{Name:'Bo',Score:'7'}];
+
+for (const css of [{display:'none'},{visibility:'hidden'}]) {
+  test('a header row hidden with ' + Object.keys(css) + ' still names the columns and is not counted', async () => {
+    const f = styled();
+    f.tables = [f.table('a',[['Name','Score'],['Gone','0'],['Ada','12'],['Bo','7']])];
+    f.tables[0].rows[0].css = css;
+    f.tables[0].rows[1].css = {display:'none'};
+    assert.equal((await f.send('getDetectedTables')).tables[0].rows,3);
+    assert.deepEqual(await json(f),[scores,1]);
+    const preview = await f.send('getPreview',{index:0,limit:5});
+    assert.deepEqual([[...preview.headers],preview.totalRows,preview.meta.rows],[['Name','Score'],3,3]);
+    for (const format of ['tsv','csv','markdown']) {
+      assert.match((await f.send('getFormattedData',{index:0,format})).text,/Name/);
+    }
+  });
+}
+
+test('a visible header row replaces a hidden one above it', async () => {
+  const f = styled();
+  f.tables = [f.table('a',[['Filter','Filter'],['Name','Score'],['Ada','12'],['Bo','7']])];
+  const [filter,names] = f.tables[0].rows;
+  filter.css = {display:'none'};
+  names.parentElement = Object.assign(f.element('thead'),{parentElement:f.tables[0]});
+  assert.equal((await f.send('getDetectedTables')).tables[0].rows,3);
+  assert.deepEqual(await json(f),[scores,1]);
+});
+
+test('a hidden first row without a detected header is left out', async () => {
+  const f = styled();
+  f.tables = [f.table('a',[['Gone','0'],['Ada','12'],['Bo','7']],false)];
+  f.tables[0].rows[0].css = {display:'none'};
+  assert.equal((await f.send('getDetectedTables')).tables[0].rows,2);
+  assert.deepEqual(await json(f,{headerMode:'detected'}),[[{col_0:'Ada',col_1:'12'},{col_0:'Bo',col_1:'7'}],1]);
+});
+
+test('an ARIA table keeps its hidden header row', async () => {
+  const f = styled();
+  const grid = f.element('div');
+  grid.getAttribute = name => name === 'role' ? 'grid' : null;
+  const rows = [['Name','Score'],['Ada','12'],['Bo','7']].map((values,i) => {
+    const row = f.element('div');
+    const cells = values.map(value => Object.assign(f.element('span'),{textContent:value,
+      getAttribute:() => i ? 'cell' : 'columnheader'}));
+    row.querySelectorAll = s => s.includes('gridcell') ? cells : [];
+    return row;
+  });
+  rows[0].css = {display:'none'};
+  grid.querySelectorAll = s => s === '[role="row"]' ? rows : [];
+  f.context.document.querySelectorAll = s => s.includes('role="grid"') ? [grid] : [];
+  assert.equal((await f.send('getDetectedTables')).tables[0].rows,3);
+  assert.deepEqual(await json(f),[scores,0]);
+});
+
+test('captured pages keep a hidden header row', async () => {
+  const f = styled();
+  const hide = () => { f.tables[0].rows[0].css = {display:'none'}; };
+  f.tables = [f.table('a',[['Name','Score'],['Ada','12']])];
+  hide();
+  f.advance = next => { f.replace([['Name','Score'],['Bo','7']]); hide(); next.disabled = true; };
+  await f.send('activate');
+  await f.send('capturePagination',{index:0});
+  assert.deepEqual(await json(f),[scores,0]);
+});
+
+test('tables nested in navigation are not offered and do not displace the outer one', async () => {
+  const f = fixture();
+  const links = data(f,'links');
+  const outer = nest(f,f.table('footer',[['By region','Asia'],['By country','Lists']],false),links);
+  links.closest = s => s.includes('navigation') ? {} : null;
+  f.tables = [outer,links];
+  await f.send('activate');
+  assert.deepEqual(await ids(f),['#footer']);
+  f.click(links);
+  assert.equal(f.events.at(-1).tableIndex,0);
+  // A table that is not nested stays, navigation or not.
+  outer.closest = links.closest;
+  f.tables = [outer];
+  assert.deepEqual(await ids(f),['#footer']);
 });

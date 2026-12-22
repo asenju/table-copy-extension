@@ -21,16 +21,17 @@
     </svg>
     <div class="header-text">
       <h1>Table Copy</h1>
-      <div class="subtitle" id="status-line">Click below to detect tables on this page</div>
+      <div class="subtitle" id="status-line">Looking for tables…</div>
     </div>
     <button type="button" id="settings-btn" class="link-btn">Settings</button>
   </div>
 
   <div id="error-line" class="notice error" role="alert"></div>
   <div id="warning-line" class="notice" role="status"></div>
-  <div class="controls">
-    <button id="toggle-btn" class="btn-primary" disabled>Detect tables</button>
-    <button id="turn-off-btn" style="display:none">Turn off</button>
+  <div id="controls" class="controls">
+    <button id="toggle-btn" disabled>Scanning…</button>
+    <button id="pick-btn" style="display:none" title="Close this window, then click a table on the page">Pick on page</button>
+    <button id="turn-off-btn" style="display:none" title="Stop collecting rows as you scroll">Turn off</button>
   </div>
 
   <div id="table-list-section" style="display:none">

@@ -12,7 +12,7 @@ const deferred = () => {
   return { resolve, wait };
 };
 
-async function setup(overrides = {}, count = 2, stored = {}) {
+async function setup(overrides = {}, count = 2, stored = {}, extra = {}) {
   const ids = {}, requests = [], documentEvents = {}, copied = [];
   let message, changed;
   const tables = Array.from({ length: count }, (_, index) => ({
@@ -24,7 +24,7 @@ async function setup(overrides = {}, count = 2, stored = {}) {
     return ids[id] ??= {
       id, value: '', style: {}, dataset: {}, textContent: '', innerHTML: '',
       classList: { contains() { return false; }, add() {}, remove() {}, toggle() {} },
-      setAttribute() {}, querySelectorAll() { return []; }, querySelector() { return null; },
+      focus() {}, setAttribute() {}, querySelectorAll() { return []; }, querySelector() { return null; },
       addEventListener: (name, fn) => { listeners[name] = fn; },
       click: () => listeners.click?.(), input: () => listeners.input?.(), change: () => listeners.change?.()
     };
@@ -39,7 +39,9 @@ async function setup(overrides = {}, count = 2, stored = {}) {
     querySelectorAll: sel => sel.includes('data-format') ? buttons : [], querySelector: () => null
   };
   const chrome = {
+    scripting: { executeScript: async () => { throw Error(extra.inject); } },
     tabs: {
+      connect() {},
       query: async () => [{ id: 10, url: 'https://example.org/path' }],
       sendMessage: async (tab, request) => {
         requests.push(request);
@@ -302,4 +304,34 @@ test('after an acknowledged clear the popup reads existing metadata without trig
   await ids['clear-capture-btn'].click();
   assert.equal(requests.find(r => r.action === 'clearCapture').tableId, 't0');
   assert.equal(requests.filter(r => r.action === 'getDetectedTables').at(-1).refresh, false);
+});
+
+test('opening the popup looks for tables, and a single table is ready to copy', async () => {
+  const idle = (req, reply) => ({ ...reply, active: false, version: 2 });
+  const one = await setup({ getStatus: idle }, 1);
+  assert.deepEqual(one.requests.slice(0, 3).map(r => r.action), ['getStatus', 'activate', 'getDetectedTables']);
+  assert.equal(one.requests[1].pick, undefined);
+  assert.match(one.ids['preview-container'].innerHTML, /Record 0/);
+  assert.equal(one.ids['export-section'].style.display, 'block');
+  assert.equal(one.ids['pick-btn'].style.display, 'none');
+
+  const two = await setup({ getStatus: idle });
+  assert.equal(two.requests.some(r => r.action === 'getPreview'), false);
+  assert.equal(two.ids['pick-btn'].style.display, 'block');
+});
+
+test('reopening looks again unless a table was picked on the page', async () => {
+  for (const hasSelection of [false, true]) {
+    const { requests } = await setup({ getStatus: (req, reply) => ({ ...reply, active: true, version: 2, hasSelection }) });
+    assert.equal(requests.find(r => r.action === 'getDetectedTables').refresh, !hasSelection);
+  }
+});
+
+test('a page Chrome protects gets plain words and no dead buttons', async () => {
+  const missing = () => { throw Error('Could not establish connection. Receiving end does not exist.'); };
+  const web = await setup({ getStatus: missing }, 2, {}, { inject: 'Cannot access a chrome:// URL' });
+  assert.match(web.ids['error-line'].textContent, /Open a regular website/);
+  assert.equal(web.ids.controls.style.display, 'none');
+  const file = await setup({ getStatus: missing }, 2, {}, { inject: 'Cannot access contents of url "file:///a.html". Extension manifest must request permission to access this host.' });
+  assert.match(file.ids['error-line'].textContent, /Allow access to file URLs/);
 });

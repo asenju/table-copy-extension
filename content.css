@@ -16,7 +16,7 @@
 
 /* ─── Active mode indicator badge (top-right) ────────── */
 body.tablecopy-active::after {
-  content: 'Table Select Mode';
+  content: 'Click a table. Esc to cancel.';
   position: fixed;
   top: 12px;
   right: 12px;

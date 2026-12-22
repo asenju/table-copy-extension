@@ -20,13 +20,13 @@ To update the extension, reload it on `chrome://extensions`, then reload any tab
 
 ## Copy your first table
 
-1. Open a web page with a table. Click **Table Copy** in the toolbar, then **Detect tables**.
-2. Select a result to preview it. Open **Columns** to leave out fields you don’t need.
+1. Open a web page with a table. Click **Table Copy** in the toolbar. It looks for tables as it opens.
+2. Select a result to preview it. If the page has one table, it’s already selected. Open **Columns** to leave out fields you don’t need.
 3. Click **Copy TSV** and paste into a spreadsheet. Tabs separate the columns, so each value lands in its own cell.
 
 For a file, press **1** for TSV, **2** for CSV, **3** for JSON, or **4** for Markdown while the popup is open. The **Download** button shows the selected format. Press **Enter** to copy instead. Copying in a different format also changes your preferred download format.
 
-You can also press **Alt+T** to select a table on the page. Hover to preview, click to select, then open the popup to export. To copy a whole table directly, right-click a cell and choose **Copy table here**. On first use, you may need to right-click again so Table Copy can identify the cell. If the table is inside a frame, open that frame in its own tab.
+You can also press **Alt+T**, or choose **Pick on page**, to select a table on the page. Hover to preview, click to select, then open the popup to export. Press **Esc** to cancel. The page’s own links work as usual at all other times. To copy a whole table directly, right-click a cell and choose **Copy table here**. If Table Copy can’t tell which table you meant, it asks you to click the one you want. If the table is inside a frame, open that frame in its own tab.
 
 ## Capture more rows
 

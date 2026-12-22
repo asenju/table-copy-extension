@@ -35,6 +35,8 @@
 
   // ─── State ───────────────────────────────────────────────
   let isActive = false;
+  let isPicking = false;
+  let pendingCopy = null; // A right-click copy waiting for a click on its table.
   let detectedTables = [];
   let selectedTable = null;
   let selectedTableIndex = null;
@@ -2379,7 +2381,7 @@
     const el = e.target;
     if (el === cursorEl) return;
     restoreCursor();
-    if (!isActive || !el?.style || el === document.documentElement) return;
+    if (!isPicking || !el?.style || el === document.documentElement) return;
     if (el.closest && el.closest('[' + DATA_ATTR + ']')) return;
     cursorPrev = [el.style.getPropertyValue('cursor'), el.style.getPropertyPriority('cursor'), el.hasAttribute('style')];
     el.style.setProperty('cursor', 'crosshair', 'important');
@@ -2397,8 +2399,8 @@
   }
 
   function handleMouseMove(e) {
-    if (!isActive) return;
-    if (detectedUrl !== routeKey()) { hideOverlay(); return; }
+    if (!isPicking) return;
+    if (detectedUrl !== routeKey()) { cancelPicking(); return; }
 
     const target = document.elementFromPoint(e.clientX, e.clientY);
     if (!target || (target.closest && target.closest('[' + DATA_ATTR + ']'))) {
@@ -2433,8 +2435,22 @@
     }
   }
 
+  function handleKeydown(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancelPicking();
+  }
+
+  function cancelPicking() {
+    const copy = pendingCopy;
+    stopPicking();
+    hideOverlay();
+    if (copy?.release) deactivate();
+  }
+
   function handleClick(e) {
-    if (!isActive) return;
+    if (!isPicking) return;
     if (operation || detectedUrl !== routeKey()) return;
     const target = e.target;
     if (target.closest && target.closest('[' + DATA_ATTR + ']')) return;
@@ -2444,12 +2460,19 @@
     if (match) {
       e.preventDefault();
       e.stopPropagation();
+      const copy = pendingCopy;
+      stopPicking();
+      if (copy) {
+        copyEntry(match, copy.request).catch(error => showToast(error.message))
+          .finally(() => { if (copy.release) return deactivate(); });
+        return;
+      }
       selectedTable = match;
       selectedTableIndex = detectedTables.indexOf(match);
       countRows(match);
       const label = '\u2713 ' + match.meta.rows + ' rows \u00d7 ' + match.meta.cols + ' cols';
       showSelectedOverlay(match.element, label);
-      showToast('Table selected \u2014 ' + match.meta.rows + ' rows \u00d7 ' + match.meta.cols + ' cols');
+      showToast('Table selected \u2014 ' + match.meta.rows + ' rows \u00d7 ' + match.meta.cols + ' cols. Open Table Copy to copy it.');
       notify(match, 'tableSelected', {meta:match.meta});
     }
   }
@@ -2549,13 +2572,40 @@
     await redetect();
     if (isActive) return;
     isActive = true;
+  }
+
+  // The page keeps its own clicks except while a table is being picked.
+  function startPicking(copy = null) {
+    pendingCopy = copy;
+    if (isPicking) return;
+    isPicking = true;
     document.body.classList.add('tablecopy-active');
     document.addEventListener('mouseover', handleMouseOver, true);
     document.addEventListener('mousemove', handleMouseMoveThrottled, true);
     document.addEventListener('click', handleClick, true);
+    document.addEventListener('keydown', handleKeydown, true);
+    reportPicking();
+  }
+
+  function stopPicking() {
+    pendingCopy = null;
+    if (!isPicking) return;
+    isPicking = false;
+    document.body.classList.remove('tablecopy-active');
+    document.removeEventListener('mouseover', handleMouseOver, true);
+    restoreCursor();
+    document.removeEventListener('mousemove', handleMouseMoveThrottled, true);
+    document.removeEventListener('click', handleClick, true);
+    document.removeEventListener('keydown', handleKeydown, true);
+    reportPicking();
+  }
+
+  function reportPicking() {
+    chrome.runtime.sendMessage({action:'pickingChanged', picking:isPicking}).catch(() => {});
   }
 
   async function deactivate() {
+    stopPicking();
     if (operation) {
       operation.controller.abort();
       await operation.done;
@@ -2569,11 +2619,6 @@
     cachedEntry = null;
     // Turning off stops listeners. Explicit Clear is the destructive action.
     detectedTables = detectedTables.filter(t => t.acc);
-    document.body.classList.remove('tablecopy-active');
-    document.removeEventListener('mouseover', handleMouseOver, true);
-    restoreCursor();
-    document.removeEventListener('mousemove', handleMouseMoveThrottled, true);
-    document.removeEventListener('click', handleClick, true);
   }
 
   // ─── Helper Utilities ────────────────────────────────────
@@ -3390,14 +3435,34 @@
   async function copyHere(request) {
     const target = lastContextElement;
     lastContextElement = null;
-    if (!target?.node.isConnected || Date.now()-target.time > 30000 || target.route !== routeKey()) {
-      throw Error('Right-click a table cell again to copy it.');
-    }
     if (!isActive || !detectedTables.length || detectedUrl !== routeKey()) await redetect();
+    if (!target?.node.isConnected || Date.now()-target.time > 30000 || target.route !== routeKey()) {
+      return copyUnknown(request);
+    }
     const find = () => findTableAt(target.node, detectedTables.filter(t => !t.frozen));
     let entry = find();
     if (!entry) { await redetect(); entry = find(); }
     if (!entry || !target.node.isConnected) throw Error('No table found here. Right-click a table cell.');
+    return copyEntry(entry,request);
+  }
+
+  // The first right-click on a page happens before this script is there to see it.
+  async function copyUnknown(request) {
+    const tables = detectedTables.filter(t => !t.frozen);
+    if (!tables.length) throw Error('No table found on this page.');
+    // macOS puts the selection under a right-click, so it shows which cell was meant.
+    const node = /Mac/.test(navigator.platform) && getSelection()?.anchorNode;
+    const cell = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
+    const entry = (cell && findTableAt(cell, tables)) || (tables.length === 1 && tables[0]);
+    if (entry) return copyEntry(entry,request);
+    const release = !isActive;
+    isActive = true;
+    startPicking({request, release});
+    showToast('Click the table you want to copy.');
+    return {picking:true};
+  }
+
+  async function copyEntry(entry,request) {
     const {text,hiddenRows} = await formatted(entry,request);
     try {
       await navigator.clipboard.writeText(text);
@@ -3414,6 +3479,10 @@
       } catch {
         throw Error('Clipboard blocked. Open Table Copy and try again.');
       } finally { el.remove(); }
+    }
+    if (entry.element.isConnected) {
+      showSelectedOverlay(entry.element, 'Copied');
+      setTimeout(hideOverlay, 2000);
     }
     showToast('Copied as ' + (request.format || 'tsv').toUpperCase() + (hiddenRows ?
       '. ' + hiddenRows + ' hidden row' + (hiddenRows === 1 ? '' : 's') + ' left out' : ''));
@@ -3436,7 +3505,7 @@
     if (action === 'deactivate') { await deactivate(); return {}; }
     if (action === 'getStatus') {
       const valid = detectedUrl === routeKey();
-      return {version:2,active:isActive,tableCount:valid ? detectedTables.length : 0,
+      return {version:2,active:isActive,picking:isPicking,tableCount:valid ? detectedTables.length : 0,
         hasSelection:valid && !!selectedTable,selectedMeta:valid ? selectedTable?.meta : null};
     }
     if (action === 'copyTableHere') {
@@ -3451,7 +3520,10 @@
     }
     if (action === 'clearSelection') { clearSelection(); return {}; }
     if (action === 'activate') {
-      await activate();
+      // The page may have changed since its tables were found.
+      if (isActive && request.pick && !operation) await redetect();
+      else await activate();
+      if (request.pick) startPicking();
       return {tableCount:detectedTables.length};
     }
     if (detectedUrl !== null && detectedUrl !== routeKey() && !operation) await redetect();
@@ -3533,5 +3605,9 @@
     if (area === 'local' && changes.includeHiddenRows) includeHiddenRows = !!changes.includeHiddenRows.newValue;
   });
   document.addEventListener('contextmenu',rememberContext,true);
+  // The outline is there for the open popup, so it goes when the popup does.
+  chrome.runtime.onConnect.addListener(port => port.onDisconnect.addListener(() => {
+    if (!isPicking) hideOverlay();
+  }));
   window.__tableCopyInjected = 2;
 })();

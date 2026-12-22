@@ -65,7 +65,7 @@ async function updateBadge(tabId, active, failure = '') {
 
 async function reportFailure(tabId, error) {
   logError(error);
-  if (tabId != null) await updateBadge(tabId, false, error.message).catch(logError);
+  if (tabId != null) await updateBadge(tabId, false, TableCopySettings.plainError(error.message)).catch(logError);
 }
 
 chrome.commands.onCommand.addListener(async command => {
@@ -75,19 +75,19 @@ chrome.commands.onCommand.addListener(async command => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     tabId = tab?.id;
     if (tabId == null) return;
-    const { active } = await ensureInjected(tabId);
-    if (active) await send(tabId, 'deactivate');
-    else await send(tabId, 'activate', { options: await readOptions(['duplicatePolicy', 'includeHiddenRows']) });
-    await updateBadge(tabId, !active);
+    const { picking } = await ensureInjected(tabId);
+    if (picking) await send(tabId, 'deactivate');
+    else await send(tabId, 'activate', { pick: true, options: await readOptions(['duplicatePolicy', 'includeHiddenRows']) });
+    await updateBadge(tabId, !picking);
   } catch (error) {
     await reportFailure(tabId, error);
   }
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action !== 'tableSelected' || sender.tab?.id == null) return;
+  if (message.action !== 'pickingChanged' || sender.tab?.id == null) return;
   const { requestId } = message;
-  updateBadge(sender.tab.id, true).then(
+  updateBadge(sender.tab.id, message.picking).then(
     () => sendResponse({ success: true, requestId }),
     error => {
       logError(error);
@@ -136,10 +136,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
     // The top document cannot identify which cell was clicked inside a frame.
     if (info.frameId) throw Error('Open the frame in a tab, then right-click the table again.');
-    const status = await ensureInjected(tab.id);
+    await ensureInjected(tab.id);
     const options = await readOptions(EXPORT_KEYS);
-    await send(tab.id, 'copyTableHere', { format: format.id, options });
-    await updateBadge(tab.id, status.active);
+    const { picking } = await send(tab.id, 'copyTableHere', { format: format.id, options });
+    await updateBadge(tab.id, picking);
   } catch (error) {
     await reportFailure(tab.id, error);
   }

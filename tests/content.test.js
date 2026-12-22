@@ -58,7 +58,7 @@ function fixture({partial = false, route = 'https://example.com/orders'} = {}) {
   page.tables = [page.table('a',[['Name','City'],['A','Boston']]), page.table('b',[['Name','City'],['B','Paris']])];
   const document = {
     head: element('head'), body, createElement: element, getElementById(){return null;},
-    addEventListener(name, cb){handlers[name] = cb;}, removeEventListener(){},
+    addEventListener(name, cb){handlers[name] = cb;}, removeEventListener(name){delete handlers[name];},
     querySelectorAll(s){
       if (page.broken) throw new Error('broken detector');
       return s==='table' ? page.tables : [];
@@ -83,10 +83,10 @@ function fixture({partial = false, route = 'https://example.com/orders'} = {}) {
     console, performance, URL, AbortController, MutationObserver:Observer, crypto,
     setTimeout(fn,ms){const timer = setTimeout(fn, ms>=5000 ? 90 : ms>=1000 ? 1 : Math.min(ms,5)); return timer;},
     clearTimeout, requestAnimationFrame: cb => setTimeout(cb,1), cancelAnimationFrame:clearTimeout,
-    navigator:{clipboard:{writeText:async()=>{throw new Error('blocked');}}},
+    navigator:{platform:'MacIntel',clipboard:{writeText:async()=>{throw new Error('blocked');}}}, getSelection:()=>null,
     Node:{ELEMENT_NODE:1}, document, location:page.location, getComputedStyle:()=>({opacity:1}),
     addEventListener(){}, removeEventListener(){},
-    chrome:{runtime:{getURL: x=>x, onMessage:{addListener: l=>listeners.push(l)},sendMessage:async e=>events.push(e)}}
+    chrome:{runtime:{getURL: x=>x, onMessage:{addListener: l=>listeners.push(l)},onConnect:{addListener: l=>{page.connect = l;}},sendMessage:async e=>events.push(e)}}
   };
   context.window = context;
   vm.createContext(context);
@@ -101,7 +101,9 @@ function fixture({partial = false, route = 'https://example.com/orders'} = {}) {
     listeners[0]({action,...args}, {}, resolve);
   });
   page.rightClick = () => handlers.contextmenu({target:page.tables[0]});
-  page.click = target => handlers.click({target,preventDefault(){},stopPropagation(){}});
+  page.click = target => { let blocked = false; handlers.click?.({target,preventDefault(){blocked=true;},stopPropagation(){}}); return blocked; };
+  page.move = target => handlers.mousemove?.({target,clientX:0,clientY:0});
+  page.press = key => handlers.keydown?.({key,preventDefault(){},stopPropagation(){}});
   return Object.assign(page,{events,context,section,element});
 }
 
@@ -318,13 +320,15 @@ test('empty specialized route falls back and labels unavailable source', async (
 
 test('context copy needs a fresh target and checks the boolean clipboard fallback', async () => {
   const f = fixture();
-  assert.equal((await f.send('copyTableHere')).success,false);
+  assert.equal((await f.send('copyTableHere')).picking,true);
   f.rightClick();
   assert.match((await f.send('copyTableHere')).error,/clipboard/i);
   f.context.document.execCommand = () => true;
-  assert.equal((await f.send('copyTableHere')).success,false);
+  assert.equal((await f.send('copyTableHere')).picking,true);
   f.rightClick();
-  assert.equal((await f.send('copyTableHere')).success,true);
+  const copied = await f.send('copyTableHere');
+  assert.equal(copied.success,true);
+  assert.equal(copied.picking,undefined);
 });
 
 test('unchanged Next fails visibly and overlapping capture and refresh are guarded', async () => {
@@ -981,10 +985,11 @@ test('a data table holding a small table is still offered, and a click inside pi
   const outer = nest(f,f.table('outer',[['Region','Manager','Detail'],['North region','Alex Example',''],
     ['South region','Sam Sample','']]),small);
   f.tables = [outer,small];
-  await f.send('activate');
+  await f.send('activate',{pick:true});
   assert.deepEqual(await ids(f),['#outer','#small']);
   f.click(small);
   assert.equal(f.events.at(-1).tableIndex,1);
+  await f.send('activate',{pick:true});
   f.click(outer);
   assert.equal(f.events.at(-1).tableIndex,0);
   f.context.document.execCommand = () => true;
@@ -1095,7 +1100,7 @@ test('tables nested in navigation are not offered and do not displace the outer 
   const outer = nest(f,f.table('footer',[['By region','Asia'],['By country','Lists']],false),links);
   links.closest = s => s.includes('navigation') ? {} : null;
   f.tables = [outer,links];
-  await f.send('activate');
+  await f.send('activate',{pick:true});
   assert.deepEqual(await ids(f),['#footer']);
   f.click(links);
   assert.equal(f.events.at(-1).tableIndex,0);
@@ -1103,4 +1108,70 @@ test('tables nested in navigation are not offered and do not displace the outer 
   outer.closest = links.closest;
   f.tables = [outer];
   assert.deepEqual(await ids(f),['#footer']);
+});
+
+test('finding tables leaves page clicks alone, and picking takes exactly one', async () => {
+  const f = fixture();
+  await f.send('activate');
+  assert.equal(f.click(f.tables[0]),false);
+  assert.equal((await f.send('getStatus')).picking,false);
+
+  await f.send('activate',{pick:true});
+  assert.equal((await f.send('getStatus')).picking,true);
+  assert.equal(f.click(f.element('p')),false);
+  assert.equal(f.click(f.tables[1]),true);
+  assert.equal(f.click(f.tables[1]),false);
+  const status = await f.send('getStatus');
+  assert.equal(status.picking,false);
+  assert.equal(status.hasSelection,true);
+  assert.deepEqual(f.events.map(e => e.action === 'pickingChanged' ? e.picking : e.action),[true,false,'tableSelected']);
+
+  await f.send('activate',{pick:true});
+  f.press('Escape');
+  assert.equal(f.click(f.tables[0]),false);
+});
+
+test('the first right-click copies the only table, the one under the selection, or the one clicked next', async () => {
+  const copied = [];
+  const setup = () => {
+    const f = fixture();
+    f.context.navigator.clipboard.writeText = async text => { copied.push(text); };
+    return f;
+  };
+  const only = setup();
+  only.tables.pop();
+  await only.send('copyTableHere');
+  assert.match(copied.pop(),/Boston/);
+
+  const selected = setup();
+  selected.context.getSelection = () => ({anchorNode:selected.tables[1]});
+  await selected.send('copyTableHere');
+  assert.match(copied.pop(),/Paris/);
+
+  const clicked = setup();
+  assert.equal((await clicked.send('copyTableHere')).picking,true);
+  assert.deepEqual(copied,[]);
+  clicked.click(clicked.tables[1]);
+  await new Promise(resolve => setTimeout(resolve,20));
+  assert.match(copied.pop(),/Paris/);
+  assert.equal((await clicked.send('getStatus')).active,false);
+
+  const none = setup();
+  none.tables.length = 0;
+  assert.match((await none.send('copyTableHere')).error,/No table found on this page/);
+});
+
+test('picking looks again after the page changes, and ends if the address changes meanwhile', async () => {
+  const f = fixture();
+  await f.send('activate');
+  f.context.location.hash = '#/orders/2';
+  f.tables.push(f.table('c',[['Name','City'],['C','Rome']]));
+  await f.send('activate',{pick:true});
+  assert.equal(f.click(f.tables[2]),true);
+
+  await f.send('activate',{pick:true});
+  f.context.location.hash = '#/orders/3';
+  f.move(f.tables[0]);
+  await new Promise(resolve => setTimeout(resolve,10));
+  assert.equal((await f.send('getStatus')).picking,false);
 });

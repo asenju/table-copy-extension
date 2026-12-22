@@ -11,7 +11,7 @@ const tabId = 12;
 const toggle = 'toggle-table-select';
 
 function startWorker({ active = false, stored = {}, missing = false, badBadge = false, badMenu = false,
-  rejectSettings = false, unresponsive = '', badCommand = '', version = 2 } = {}) {
+  rejectSettings = false, mustPick = false, badInject = '', unresponsive = '', badCommand = '', version = 2 } = {}) {
   const listeners = {};
   const event = name => ({ addListener: listener => { listeners[name] = listener; } });
   const calls = { injected: [], messages: [], titles: [], badges: [], menus: [], logged: [] };
@@ -46,11 +46,15 @@ function startWorker({ active = false, stored = {}, missing = false, badBadge = 
         const { action, requestId } = message;
         if (action === unresponsive) return new Promise(() => {});
         if (action === badCommand) return { success: false, requestId, error: 'Detection failed' };
-        if (action === 'getStatus') return { active, success: true, version, requestId };
+        if (action === 'getStatus') return { active, picking: active, success: true, version, requestId };
+        if (action === 'copyTableHere') return { success: true, requestId, picking: mustPick };
         return { success: true, requestId };
       }
     },
-    scripting: { executeScript: async details => { calls.injected.push(details); missing = false; } },
+    scripting: { executeScript: async details => {
+      if (badInject) throw Error(badInject);
+      calls.injected.push(details); missing = false;
+    } },
     storage: { local: { get: async keys => {
       if (rejectSettings) throw Error('Storage unavailable');
       return Object.fromEntries(keys.filter(key => key in stored).map(key => [key, stored[key]]));
@@ -76,6 +80,7 @@ test('Alt+T reuses the live receiver after a worker restart and reads settings o
     await listeners.command(toggle);
     assert.equal(calls.injected.length, 0);
     assert.deepEqual(calls.messages.map(item => item.action), ['getStatus', active ? 'deactivate' : 'activate']);
+    if (!active) assert.equal(calls.messages.at(-1).pick, true);
     if (!active) assert.deepEqual({ ...calls.messages.at(-1).options },
       { duplicatePolicy: 'all', includeHiddenRows: false });
     assert.equal(calls.badges.at(-1).text, active ? '' : 'ON');
@@ -134,7 +139,7 @@ test('the worker replies once after the asynchronous badge update, including fai
   for (const badBadge of [false, true]) {
     const { listeners } = startWorker({ badBadge });
     const replies = [];
-    assert.equal(listeners.message({ action: 'tableSelected', requestId: 'one' },
+    assert.equal(listeners.message({ action: 'pickingChanged', picking: true, requestId: 'one' },
       { tab: { id: tabId } }, reply => replies.push(reply)), true);
     await new Promise(setImmediate);
     assert.equal(replies.length, 1);
@@ -153,4 +158,20 @@ test('install and startup restore all five menus and observe Chrome callback err
     assert.ok(calls.logged.some(text => text.includes('Menu creation rejected')));
     calls.menus.length = 0;
   }
+});
+
+test('the ON badge follows picking, and a blocked page explains itself without naming manifest keys', async () => {
+  for (const picking of [true, false]) {
+    const { listeners, calls } = startWorker();
+    listeners.message({ action: 'pickingChanged', picking }, { tab: { id: tabId } }, () => {});
+    await new Promise(setImmediate);
+    assert.equal(calls.badges.at(-1).text, picking ? 'ON' : '');
+    const menu = startWorker({ mustPick: picking });
+    await menu.click();
+    assert.equal(menu.calls.badges.at(-1).text, picking ? 'ON' : '');
+  }
+  const blocked = startWorker({ missing: true, badInject: 'Cannot access contents of url "https://x.test/". Extension manifest must request permission to access this host.' });
+  await blocked.listeners.command(toggle);
+  assert.match(blocked.calls.titles.at(-1).title, /doesn’t let extensions read this page/);
+  assert.doesNotMatch(blocked.calls.titles.at(-1).title, /manifest/);
 });

@@ -212,13 +212,15 @@ body {
   width: 100%;
   font-size: 11.5px;
   border-collapse: collapse;
-  table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
 
+#preview-container { overflow-x: auto; }
+
 .preview-table th,
 .preview-table td {
-  max-width: 80px;
+  min-width: 56px;
+  max-width: 150px;
   padding: 5px 6px;
   border: 0;
   border-bottom: 1px solid var(--rule);
@@ -442,7 +444,6 @@ button:disabled {
 /* Extra controls follow the existing popup width until Expand is requested. */
 body.expanded { width: 720px; }
 .expanded #preview-container { max-height: 300px; overflow: auto; }
-.expanded .preview-table { table-layout: auto; }
 .expanded .preview-table th, .expanded .preview-table td { min-width: 90px; max-width: 200px; }
 .expanded .preview-table th { position: sticky; top: 0; }
 .header .subtitle { line-height: 1.4; }

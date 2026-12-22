@@ -1,7 +1,8 @@
 document.addEventListener('DOMContentLoaded', async () => {
-  const { defaults, normalize, changedSettings, filename, signature, presetFor, savePreset } = TableCopySettings;
+  const { defaults, normalize, changedSettings, filename, signature, presetFor, savePreset, plainError } = TableCopySettings;
   const $ = id => document.getElementById(id);
   const toggleBtn = $('toggle-btn');
+  const pickBtn = $('pick-btn');
   const turnOffBtn = $('turn-off-btn');
   const tableList = $('table-list');
   const search = $('table-search');
@@ -17,7 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const truncate = (value, len) => value.length > len ? value.slice(0, len - 1) + '…' : value;
   const show = (id, visible) => { $(id).style.display = visible ? 'block' : 'none'; };
   const errorLine = $('error-line');
-  const report = error => { errorLine.textContent = error.message || String(error); };
+  const report = error => { errorLine.textContent = plainError(error.message || String(error)); };
   let tabId, site, origin;
   let active = false;
   let settings = defaults;
@@ -86,7 +87,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       result = await deadline(chrome.tabs.sendMessage(tabId, message, { frameId: 0 }),
         action === 'getFormattedData' ? 30000 : 15000, capture);
     } catch (error) {
-      throw Error(/timed out/i.test(error.message) ? error.message : 'Cannot reach this tab. Reopen Table Copy and try again.');
+      throw Error(/timed out/i.test(error.message) ? error.message : 'Cannot reach this tab. Reload the page, then open Table Copy again.');
     }
     if (!result || result.requestId !== requestId) throw Error('The page changed. Refresh detection.');
     if (result.success !== true && !(result.partial && ['capturePagination', 'stopCapture'].includes(action))) {
@@ -175,9 +176,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function updateControls() {
     toggleBtn.disabled = busy;
+    pickBtn.disabled = busy;
     turnOffBtn.disabled = busy;
     toggleBtn.textContent = busy ? 'Scanning…' : active ? 'Refresh detection' : 'Detect tables';
-    show('turn-off-btn', active);
+    toggleBtn.classList.toggle('btn-primary', !busy && !active);
+    show('pick-btn', active && tables.length > 1);
+    show('turn-off-btn', active && tables.some(t => t.isAccumulating));
   }
 
   async function detectTables(refresh) {
@@ -191,7 +195,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         active = true;
       }
       const result = await request('getDetectedTables', null, { refresh, options: settings });
-      if (result.refreshSkipped) return showToast('Wait for capture to finish before refreshing.');
+      if (result.refreshSkipped && tables.length) return showToast('Wait for capture to finish before refreshing.');
       if (!Array.isArray(result.tables) || result.tables.some(t => t.tableId == null || t.generation == null)) {
         throw Error('Could not identify the tables. Refresh detection.');
       }
@@ -203,7 +207,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       statusLine.textContent = tables.length + ' table' + (tables.length === 1 ? '' : 's') + ' detected';
       renderTableList();
       const current = tables.find(t => t.capturing) || tables[result.selectedIndex] ||
-        tables.find(t => previousId != null && t.tableId === previousId);
+        tables.find(t => previousId != null && t.tableId === previousId) || (tables.length === 1 && tables[0]);
       if (current) await loadPreview(current);
     } catch (error) {
       report(error);
@@ -214,6 +218,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   toggleBtn.addEventListener('click', () => detectTables(active));
+  pickBtn.addEventListener('click', async () => {
+    try {
+      await request('activate', null, { pick: true, options: settings });
+      window.close();
+    } catch (error) {
+      report(error);
+    }
+  });
   turnOffBtn.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
@@ -365,7 +377,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('preview-meta').textContent = preview.totalRows + ' × ' + columns.length;
     const count = Math.max(0, preview.totalRows - Number(!!preview.hasHeader));
     $('range-count').textContent = settings.rowRange ? count + (count === 1 ? ' data row' : ' data rows') : '';
-    const shown = expanded ? columns : columns.slice(0, 6);
+    const shown = expanded ? columns : columns.slice(0, 12);
     let html = '<table class="preview-table">';
     preview.data.forEach((row, i) => {
       html += '<tr>';
@@ -373,7 +385,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       for (const col of shown) {
         const full = String(row[col] ?? '');
         html += '<' + tag + ' title="' + escapeHtml(full) + '">' +
-          escapeHtml(truncate(full, expanded ? 80 : 18)) + '</' + tag + '>';
+          escapeHtml(truncate(full, 80)) + '</' + tag + '>';
       }
       if (shown.length < columns.length) html += '<' + tag + '>…</' + tag + '>';
       html += '</tr>';
@@ -639,11 +651,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const status = await connect();
     if (status.success === false) throw Error(status.error || 'Cannot read page status.');
     active = status.active;
-    updateControls();
-    if (active) await detectTables(false);
+    chrome.tabs.connect(tabId, { frameId: 0 });
+    // A table picked on the page stays picked. Otherwise look again, since the page may have changed.
+    await detectTables(active && !status.hasSelection);
+    if (!selected && !search.hidden) search.focus();
   } catch (error) {
-    statusLine.textContent = 'Cannot access this page';
+    statusLine.textContent = 'Can’t read this page';
     report(error);
-    toggleBtn.disabled = true;
+    show('controls', false);
   }
 });

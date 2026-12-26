@@ -140,7 +140,6 @@ test('idle extraction of the largest HTML table shares bounded slices with both 
   }};
   const {tables} = await f.send('getDetectedTables');
   assert.equal(f.reads,0);
-  assert.equal(typeof idle,'function');
   idle();
   await new Promise(setImmediate);
   assert.ok(f.reads > 0 && f.reads <= 1600, 'yield even within a wide row');
@@ -1167,7 +1166,8 @@ test('the first right-click copies the only table, the one under the selection, 
   assert.equal((await clicked.send('copyTableHere')).picking,true);
   assert.deepEqual(copied,[]);
   clicked.click(clicked.tables[1]);
-  await new Promise(resolve => setTimeout(resolve,20));
+  // Let the clipboard promise and its cleanup finish before reading the picker state.
+  await new Promise(setImmediate);
   assert.match(copied.pop(),/Paris/);
   assert.equal((await clicked.send('getStatus')).active,false);
 
@@ -1186,7 +1186,9 @@ test('picking looks again after the page changes, and ends if the address change
 
   await f.send('activate',{pick:true});
   f.context.location.hash = '#/orders/3';
+  let nextFrame;
+  f.context.requestAnimationFrame = callback => { nextFrame = callback; };
   f.move(f.tables[0]);
-  await new Promise(resolve => setTimeout(resolve,10));
+  nextFrame();
   assert.equal((await f.send('getStatus')).picking,false);
 });

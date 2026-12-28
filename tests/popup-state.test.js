@@ -39,7 +39,7 @@ async function setup(overrides = {}, count = 2, stored = {}, extra = {}) {
     querySelectorAll: sel => sel.includes('data-format') ? buttons : [], querySelector: () => null
   };
   const chrome = {
-    scripting: { executeScript: async () => { throw Error(extra.inject); } },
+    scripting: { executeScript: extra.executeScript ?? (async () => { throw Error(extra.inject); }) },
     tabs: {
       connect() {},
       query: async () => [{ id: 10, url: 'https://example.org/path' }],
@@ -332,6 +332,33 @@ test('the popup outlines the table it opens with, without counting it as picked 
     .filter(r => ['outlineTable', 'selectTable'].includes(r.action)).map(r => [r.action, r.tableId, r.scroll]);
   assert.deepEqual(await outlined({}, 1), [['outlineTable', 't0', undefined]]);
   assert.deepEqual(await outlined({}, 2), []);
+});
+
+test('a missing receiver loads the dependencies once on the active tab and retries before preview', async () => {
+  const injections = [];
+  const { requests, ids } = await setup({
+    getStatus: (req, reply) => {
+      if (!injections.length) throw Error('Receiving end does not exist.');
+      return { ...reply, active: true, version: 2 };
+    }
+  }, 1, {}, { executeScript: async details => injections.push(structuredClone(details)) });
+  assert.deepEqual(injections, [{
+    target: { tabId: 10 }, files: ['lib/format.js', 'lib/util.js', 'content.js']
+  }]);
+  assert.deepEqual(requests.slice(0, 3).map(r => r.action), ['getStatus', 'getStatus', 'getDetectedTables']);
+  assert.match(ids['preview-container'].innerHTML, /Record 0/);
+});
+
+test('a working, outdated or timed-out receiver does not trigger injection', async () => {
+  for (const getStatus of [
+    () => ({ active: true, version: 2 }),
+    () => ({ active: true, version: 1 }),
+    () => { throw Error('The page timed out. Refresh detection and try again.'); }
+  ]) {
+    let injections = 0;
+    await setup({ getStatus }, 1, {}, { executeScript: async () => { injections++; } });
+    assert.equal(injections, 0);
+  }
 });
 
 test('a page Chrome protects gets plain words and no dead buttons', async () => {

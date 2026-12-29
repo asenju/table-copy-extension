@@ -2007,6 +2007,12 @@
 
   // ─── Data Extraction ─────────────────────────────────────
 
+  function singleImageLabel(cell, anchor) {
+    const images = cell.querySelectorAll('img');
+    if (images.length !== 1 || (anchor && !anchor.contains(images[0]))) return '';
+    return images[0].alt || images[0].title || '';
+  }
+
   // Reading innerText on every td can force a style/layout flush. Plain text
   // and a single text wrapper or link need neither layout nor selector walks.
   function readHtmlCell(cell, row, links, index) {
@@ -2019,6 +2025,7 @@
     if (child && child === cell.firstChild && child === cell.lastChild &&
         (child.tagName === 'A' || (child.tagName === 'SPAN' && !child.childElementCount))) {
       row[index] = (cell.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!row[index] && child.tagName === 'A') row[index] = singleImageLabel(cell);
       links[index] = child.tagName === 'A' && row[index] && child.hasAttribute('href') ? child.href || null : null;
       return;
     }
@@ -2026,8 +2033,7 @@
     let text = (cell.innerText ?? cell.textContent ?? '').trim();
     // innerText is empty for visibility:hidden cells, which may still be included.
     if (!text && getComputedStyle(cell).visibility === 'hidden') text = (cell.textContent || '').trim();
-    const images = text ? null : cell.querySelectorAll('img');
-    row[index] = images?.length === 1 ? images[0].alt || images[0].title || '' : text.replace(/\s+/g, ' ');
+    row[index] = text ? text.replace(/\s+/g, ' ') : singleImageLabel(cell);
     links[index] = getElementLink(cell, text);
   }
 
@@ -2250,14 +2256,15 @@
 
     // If cell contains only an anchor, get its text
     const links = cell.querySelectorAll('a');
-    if (links.length === 1 && links[0].textContent.trim() === cell.textContent.trim()) {
-      return links[0].textContent.replace(/\s+/g, ' ').trim();
+    const linkText = links.length === 1 ? links[0].textContent.trim() : '';
+    if (linkText && linkText === cell.textContent.trim()) {
+      return linkText.replace(/\s+/g, ' ');
     }
 
     // If cell contains only an image, get its alt text
-    const imgs = cell.querySelectorAll('img');
-    if (imgs.length === 1 && cell.textContent.trim() === '') {
-      return imgs[0].alt || imgs[0].title || '';
+    if (!cell.textContent.trim()) {
+      const label = singleImageLabel(cell);
+      if (label) return label;
     }
 
     const text = cell.innerText || cell.textContent || '';
@@ -2281,6 +2288,7 @@
     if (anchors.length !== 1) return null;
     const linkText = (anchors[0].textContent || '').trim();
     const elText = typeof text === 'string' ? text : (el.textContent || '').trim();
+    if (!linkText && !elText && singleImageLabel(el, anchors[0])) return anchors[0].href || null;
     if (!linkText || !elText) return null;
     if (linkText === elText || elText.startsWith(linkText) || elText.endsWith(linkText)) {
       return anchors[0].href || null;

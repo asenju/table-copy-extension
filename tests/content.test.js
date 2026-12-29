@@ -1192,3 +1192,38 @@ test('picking looks again after the page changes, and ends if the address change
   nextFrame();
   assert.equal((await f.send('getStatus')).picking,false);
 });
+
+for (const type of ['html', 'aria']) {
+  test(type + ' image-only links keep their alt text, title fallback and URL', async () => {
+    const f = fixture();
+    const table = f.table('images', [['', ''], ['', 'Label']], false);
+    const [first, second] = table.rows;
+    const href = 'https://example.com/item';
+    for (const [cell, alt, linked] of [
+      [first.cells[0], 'Map', true], [first.cells[1], '', true],
+      [second.cells[0], 'Map', false], [second.cells[1], 'Ignored', true]
+    ]) {
+      const image = Object.assign(f.element('img'), {alt, title:'Map title'});
+      const anchor = Object.assign(f.element('a'), {
+        href, textContent:cell.textContent, children:[image], contains:node=>node===image,
+        hasAttribute:key=>key==='href', querySelectorAll:s=>s==='img' ? [image] : []
+      });
+      const child = linked ? anchor : image;
+      Object.assign(cell, {children:[child],firstElementChild:child,firstChild:child,lastChild:child});
+      cell.querySelectorAll = s => s==='img' ? [image] : linked && s.startsWith('a') ? [anchor] : [];
+    }
+    if (type === 'aria') {
+      const grid = f.element('div');
+      grid.parentElement = f.section;
+      grid.querySelectorAll = s => s==='[role="row"]' ? table.rows : [];
+      for (const row of table.rows) row.querySelectorAll = s=>s.includes('gridcell') ? row.cells : [];
+      f.context.document.querySelectorAll = s=>s.includes('[role="treegrid"]') ? [grid] : [];
+    } else f.tables = [table];
+    const {tables} = await f.send('getDetectedTables');
+    const json = await f.send('getFormattedData',{...tables[0],format:'json'});
+    assert.deepEqual(JSON.parse(json.text), [
+      {col_0:'Map',col_0_url:href,col_1:'Map title',col_1_url:href},
+      {col_0:'Map',col_1:'Label',col_1_url:href}
+    ]);
+  });
+}
